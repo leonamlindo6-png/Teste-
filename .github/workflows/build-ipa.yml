@@ -1,0 +1,82 @@
+# YAML — .github/workflows/build-ipa.yml — GitHub Actions/macOS
+name: Gerar IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-ipa.yml'
+      - 'Avatar-3105-projeto.zip'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gerar-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Baixar repositorio
+        uses: actions/checkout@v7.0.1
+
+      - name: Extrair projeto do ZIP
+        run: |
+          set -euo pipefail
+          test -f Avatar-3105-projeto.zip
+
+          unzip -q Avatar-3105-projeto.zip \
+            -d "$RUNNER_TEMP/avatar-build"
+
+          project_dir="$RUNNER_TEMP/avatar-build/Avatar-3105"
+
+          test -d "$project_dir/ThreeOneOSFive.xcodeproj"
+          test -f "$project_dir/scripts/validate_project.py"
+
+          echo "PROJECT_ROOT=$project_dir" >> "$GITHUB_ENV"
+
+      - name: Preparar Xcode
+        run: |
+          set -euo pipefail
+
+          if [ -d /Applications/Xcode_16.4.app/Contents/Developer ]; then
+            sudo xcode-select -s \
+              /Applications/Xcode_16.4.app/Contents/Developer
+          fi
+
+          xcodebuild -version
+
+      - name: Conferir arquivos
+        run: python3 "$PROJECT_ROOT/scripts/validate_project.py"
+
+      - name: Executar testes
+        run: bash "$PROJECT_ROOT/scripts/test-core.sh"
+
+      - name: Compilar e gerar IPA
+        run: bash "$PROJECT_ROOT/scripts/build-ipa.sh"
+
+      - name: Disponibilizar IPA
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Avatar-IPA-sem-assinatura
+          path: |
+            ${{ env.PROJECT_ROOT }}/build/export/Avatar-unsigned.ipa
+            ${{ env.PROJECT_ROOT }}/build/export/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Disponibilizar log
+        if: always() && env.PROJECT_ROOT != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Avatar-build-log
+          path: ${{ env.PROJECT_ROOT }}/build/xcodebuild.log
+          if-no-files-found: ignore
